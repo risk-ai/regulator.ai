@@ -8,6 +8,7 @@ const { requireAuth } = require('./_auth');
 const { query } = require('../../database/client');
 const { getCurrentUsage, getUsageLimits, checkUsageLimits, getCurrentPeriod } = require('../../lib/usage');
 const crypto = require('crypto');
+const { planPriceId, customerParams, checkoutSessionParams } = require('../../lib/stripe-checkout');
 
 // Vienna OS Stripe Price IDs (live)
 const PLANS = {
@@ -169,7 +170,11 @@ module.exports = async (req, res) => {
         });
       }
 
-      const selectedPlan = PLANS[plan];
+      // Preview and development need sandbox prices; never send a live price ID with a test key.
+      const priceId = planPriceId(plan);
+      if (!priceId) {
+        return res.status(503).json({ success: false, error: 'Billing prices not configured for this environment' });
+      }
 
       // Get or create Stripe customer
       const tenantResult = await query(
@@ -180,26 +185,22 @@ module.exports = async (req, res) => {
 
       let customerId = tenant?.stripe_customer_id;
       if (!customerId) {
-        const customer = await stripe.customers.create({
-          email: user.email,
-          name: tenant?.name || user.name,
-          metadata: { tenant_id: tenantId, user_id: user.id },
-        });
+        const customer = await stripe.customers.create(
+          customerParams({ email: user.email, name: tenant?.name || user.name, tenantId, userId: user.id })
+        );
         customerId = customer.id;
         await query('UPDATE tenants SET stripe_customer_id = $1 WHERE id = $2', [customerId, tenantId]);
       }
 
-      const session = await stripe.checkout.sessions.create({
-        customer: customerId,
-        mode: 'subscription',
-        line_items: [{ price: selectedPlan.price_id, quantity: 1 }],
-        success_url: `${process.env.CONSOLE_URL || 'https://console.regulator.ai'}/#settings?checkout=success`,
-        cancel_url: `${process.env.CONSOLE_URL || 'https://console.regulator.ai'}/#settings?checkout=canceled`,
-        metadata: { plan, tenant_id: tenantId },
-        subscription_data: {
-          metadata: { plan, tenant_id: tenantId },
-        },
-      });
+      const session = await stripe.checkout.sessions.create(
+        checkoutSessionParams({
+          plan,
+          priceId,
+          customerId,
+          tenantId,
+          consoleUrl: process.env.CONSOLE_URL || 'https://console.regulator.ai',
+        })
+      );
 
       return res.json({
         success: true,

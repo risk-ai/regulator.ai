@@ -182,6 +182,7 @@ async function handleCheckoutSessionCompleted(session: CheckoutSession) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (checkout):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -224,6 +225,7 @@ async function handleSubscriptionUpdated(subscription: Subscription) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (subscription.updated):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -253,6 +255,7 @@ async function handleSubscriptionDeleted(subscription: Subscription) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (subscription.deleted):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -280,6 +283,7 @@ async function handleInvoicePaymentSucceeded(invoice: Invoice) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (invoice.succeeded):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -308,6 +312,7 @@ async function handleInvoicePaymentFailed(invoice: Invoice) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (invoice.failed):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 

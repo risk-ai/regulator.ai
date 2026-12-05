@@ -25,11 +25,14 @@ export async function POST(request: Request) {
       );
     }
 
+    // Return to the origin that started checkout, so previews stay on the preview.
+    const origin = new URL(request.url).origin;
+
     // Create Stripe Checkout Session
     const params = new URLSearchParams();
     params.append("mode", "subscription");
-    params.append("success_url", `https://regulator.ai/signup/success?plan=${plan}`);
-    params.append("cancel_url", `https://regulator.ai/signup?plan=${plan}`);
+    params.append("success_url", `${origin}/signup/success?plan=${plan}&session_id={CHECKOUT_SESSION_ID}`);
+    params.append("cancel_url", `${origin}/signup?plan=${plan}`);
     params.append("line_items[0][price]", priceId);
     params.append("line_items[0][quantity]", "1");
     params.append("allow_promotion_codes", "true");
@@ -37,6 +40,8 @@ export async function POST(request: Request) {
     if (email) params.append("customer_email", email);
     params.append("metadata[plan]", plan);
     params.append("metadata[domain]", "regulator.ai");
+    params.append("subscription_data[metadata][plan]", plan);
+    params.append("subscription_data[metadata][domain]", "regulator.ai");
     if (name) params.append("metadata[customer_name]", name);
 
     const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {

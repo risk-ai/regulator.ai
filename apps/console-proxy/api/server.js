@@ -3,6 +3,7 @@ require('../lib/sentry').initSentry();
 
 const { Pool } = require('pg');
 const crypto = require('crypto');
+const { verifyStripeSignature } = require('../lib/stripe-signature');
 const { captureException } = require('../lib/sentry');
 const { deliverWebhook } = require('../lib/webhook-delivery');
 const { validateHost, getBaseUrl } = require('../lib/trusted-host');
@@ -2835,22 +2836,17 @@ module.exports = async function handler(req, res) {
         req.on('end', () => resolve(data));
       });
 
-      // Verify Stripe signature if webhook secret is configured
+      // Verify the Stripe signature. Fail closed: no secret, no header or a bad
+      // signature is rejected. Previously a request without a stripe-signature
+      // header skipped verification entirely, so anyone could forge a
+      // checkout.session.completed and upgrade a tenant or a user's role.
       const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
-      if (STRIPE_WEBHOOK_SECRET) {
-        const sig = req.headers['stripe-signature'];
-        if (sig) {
-          const parts = sig.split(',').reduce((acc, part) => {
-            const [k, v] = part.split('=');
-            acc[k] = v;
-            return acc;
-          }, {});
-          const payload = parts.t + '.' + rawBody;
-          const expected = crypto.createHmac('sha256', STRIPE_WEBHOOK_SECRET).update(payload).digest('hex');
-          if (expected !== parts.v1) {
-            return res.status(400).json({ success: false, error: 'Invalid signature' });
-          }
-        }
+      if (!STRIPE_WEBHOOK_SECRET) {
+        console.error('[Webhook] STRIPE_WEBHOOK_SECRET not configured');
+        return res.status(500).json({ success: false, error: 'Webhook not configured' });
+      }
+      if (!verifyStripeSignature(rawBody, req.headers['stripe-signature'], STRIPE_WEBHOOK_SECRET)) {
+        return res.status(400).json({ success: false, error: 'Invalid signature' });
       }
 
       let event;

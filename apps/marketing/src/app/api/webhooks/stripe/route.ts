@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { Pool } from "pg";
+import { isForeignSiteEvent } from "@/lib/stripe-checkout";
+import { ensureSchema } from "@/lib/ensure-schema";
 
 export const runtime = 'nodejs';
 
@@ -40,6 +42,19 @@ interface StripeEvent {
     object: any;
   };
   created: number;
+  livemode?: boolean;
+}
+
+async function markTestEvent(eventId: string): Promise<void> {
+  try {
+    await ensureSchema(getPool());
+    await getPool().query(
+      "UPDATE regulator.payment_events SET is_test = true WHERE stripe_event_id = $1",
+      [eventId],
+    );
+  } catch (err) {
+    console.warn("[STRIPE_WEBHOOK] is_test flag skipped:", err instanceof Error ? err.message : err);
+  }
 }
 
 interface CheckoutSession {
@@ -182,6 +197,7 @@ async function handleCheckoutSessionCompleted(session: CheckoutSession) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (checkout):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -224,6 +240,7 @@ async function handleSubscriptionUpdated(subscription: Subscription) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (subscription.updated):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -253,6 +270,7 @@ async function handleSubscriptionDeleted(subscription: Subscription) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (subscription.deleted):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -280,6 +298,7 @@ async function handleInvoicePaymentSucceeded(invoice: Invoice) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (invoice.succeeded):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -308,6 +327,7 @@ async function handleInvoicePaymentFailed(invoice: Invoice) {
     );
   } catch (dbErr) {
     console.error('[STRIPE_WEBHOOK] DB error (invoice.failed):', dbErr);
+    throw dbErr; // 500 so Stripe retries; never drop a payment silently
   }
 }
 
@@ -344,6 +364,11 @@ export async function POST(request: Request) {
 
     const event: StripeEvent = JSON.parse(rawBody);
 
+    // Shared sandbox: ignore events that belong to another site, before any DB access.
+    if (isForeignSiteEvent(event)) {
+      return NextResponse.json({ received: true, ignored: "other_site" }, { status: 200 });
+    }
+
     // Handle different event types
     switch (event.type) {
       case 'checkout.session.completed':
@@ -369,6 +394,12 @@ export async function POST(request: Request) {
       default:
         console.log(`[STRIPE_WEBHOOK] Unhandled event type: ${event.type}`);
         break;
+    }
+
+    // One database for live and test: flag sandbox events so they stay out
+    // of public metrics. Tolerant of migration 007 not being applied yet.
+    if (event.livemode === false) {
+      await markTestEvent(event.id);
     }
 
     return NextResponse.json({ received: true }, { status: 200 });

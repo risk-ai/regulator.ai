@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ensureSchema } from "@/lib/ensure-schema";
 
 export const revalidate = 300; // cache 5 minutes
 
@@ -28,13 +29,26 @@ export async function GET() {
     const pool = new pg.Pool({ connectionString: url, ssl: { rejectUnauthorized: false } });
     const client = await pool.connect();
     try {
-      const { rows } = await client.query<StatsRow>(`
+      // Public metrics exclude test tenants (Stripe sandbox traffic shares
+      // this database). tenants.is_test is added automatically by
+      // ensureSchema; falls back to unfiltered counts if that fails.
+      const live = `(tenant_id IS NULL OR tenant_id::text NOT IN (SELECT id::text FROM regulator.tenants WHERE is_test))`;
+      const count = (table: string, filtered: boolean) =>
+        `(SELECT COUNT(*)::int FROM regulator.${table}${filtered ? ` WHERE ${live}` : ""})`;
+      const statsSql = (filtered: boolean) => `
         SELECT
-          (SELECT COUNT(*)::int FROM regulator.proposals) AS proposals,
-          (SELECT COUNT(*)::int FROM regulator.warrants) AS warrants,
-          (SELECT COUNT(*)::int FROM regulator.audit_log) AS audit_events,
-          (SELECT COUNT(*)::int FROM regulator.policies) AS policies
-      `);
+          ${count("proposals", filtered)} AS proposals,
+          ${count("warrants", filtered)} AS warrants,
+          ${count("audit_log", filtered)} AS audit_events,
+          ${count("policies", filtered)} AS policies
+      `;
+      await ensureSchema(client);
+      let rows: StatsRow[];
+      try {
+        ({ rows } = await client.query<StatsRow>(statsSql(true)));
+      } catch {
+        ({ rows } = await client.query<StatsRow>(statsSql(false)));
+      }
       return NextResponse.json(rows[0] || FALLBACK);
     } finally {
       client.release();

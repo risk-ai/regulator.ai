@@ -17,8 +17,12 @@ export async function POST(request: NextRequest) {
 
     const stripeKey = process.env.STRIPE_SECRET_KEY;
     if (!stripeKey) {
-      // No Stripe key — allow graceful degradation
-      return NextResponse.json({ verified: true, fallback: true });
+      // Without a key we cannot check the session, so do not claim it was paid.
+      console.error("verify-session: STRIPE_SECRET_KEY not configured");
+      return NextResponse.json(
+        { verified: false, error: "Billing not configured" },
+        { status: 503 }
+      );
     }
 
     const res = await fetch(
@@ -40,7 +44,7 @@ export async function POST(request: NextRequest) {
     const session = await res.json();
 
     return NextResponse.json({
-      verified: true,
+      verified: session.status === "complete",
       status: session.payment_status,
       plan: session.metadata?.plan || "unknown",
       customerEmail: session.customer_email,

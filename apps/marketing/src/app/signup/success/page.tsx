@@ -9,11 +9,11 @@ function SuccessContent() {
   const searchParams = useSearchParams()
   const plan = searchParams.get('plan') || 'unknown'
   const sessionId = searchParams.get('session_id')
-  const [verified, setVerified] = useState<boolean | null>(sessionId ? null : true)
+  const [verified, setVerified] = useState<boolean | null>(sessionId ? null : false)
 
   useEffect(() => {
     // Server-side Stripe session verification
-    if (sessionId && sessionId.startsWith('cs_')) {
+    if (verified === null && sessionId && sessionId.startsWith('cs_')) {
       fetch('/api/verify-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -21,20 +21,24 @@ function SuccessContent() {
       })
         .then(res => res.json())
         .then(data => {
-          setVerified(data.verified !== false)
+          setVerified(data.verified === true)
         })
         .catch(() => {
-          // Graceful degradation — show success page anyway
-          setVerified(true)
+          // Could not verify: show the page, but do not count a purchase
+          setVerified(false)
         })
     }
 
-    // Track signup success with actual plan
-    analytics.signupSuccess(plan);
+    // Track signup success with actual plan (once per page view)
+    if (typeof window !== 'undefined' && !(window as any).__raiSignupSent) {
+      (window as any).__raiSignupSent = true
+      analytics.signupSuccess(plan);
+    }
 
     // Fire conversion tracking if verified purchase
-    if (verified !== false && typeof window !== 'undefined' && (window as any).gtag) {
-      const value = plan === 'business' ? 199 : plan === 'team' ? 99 : 1
+    if (verified === true && sessionId && typeof window !== 'undefined' && (window as any).gtag && !(window as any).__raiPurchaseSent) {
+      (window as any).__raiPurchaseSent = true
+      const value = plan === 'business' ? 99 : plan === 'team' ? 49 : 0
       
       // GA4 purchase event
       if (sessionId) {

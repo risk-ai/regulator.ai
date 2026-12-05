@@ -61,3 +61,31 @@ export async function createCheckoutSession(
   });
   return response.json();
 }
+
+// The ai.ventures Stripe sandbox is shared: every site's sandbox webhook
+// endpoint receives every site's events. Events tagged with another site are
+// acknowledged and ignored. Untagged events are processed as before.
+type SiteTagged = {
+  metadata?: Record<string, string> | null;
+  parent?: { subscription_details?: { metadata?: Record<string, string> | null } | null } | null;
+  subscription_details?: { metadata?: Record<string, string> | null } | null;
+};
+
+export function eventSite(event: { data?: { object?: unknown } } | null | undefined): string | null {
+  const obj = event?.data?.object as SiteTagged | undefined;
+  if (!obj || typeof obj !== "object") return null;
+  return (
+    obj.metadata?.site ||
+    obj.parent?.subscription_details?.metadata?.site ||
+    obj.subscription_details?.metadata?.site ||
+    null
+  );
+}
+
+export function isForeignSiteEvent(
+  event: { data?: { object?: unknown } } | null | undefined,
+  site: string = SITE,
+): boolean {
+  const tag = eventSite(event);
+  return Boolean(tag) && tag !== site;
+}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { Pool } from "pg";
+import { isForeignSiteEvent } from "@/lib/stripe-checkout";
 
 export const runtime = 'nodejs';
 
@@ -348,6 +349,11 @@ export async function POST(request: Request) {
     }
 
     const event: StripeEvent = JSON.parse(rawBody);
+
+    // Shared sandbox: ignore events that belong to another site, before any DB access.
+    if (isForeignSiteEvent(event)) {
+      return NextResponse.json({ received: true, ignored: "other_site" }, { status: 200 });
+    }
 
     // Handle different event types
     switch (event.type) {

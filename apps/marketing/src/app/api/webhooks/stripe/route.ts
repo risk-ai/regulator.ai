@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { Pool } from "pg";
 import { isForeignSiteEvent } from "@/lib/stripe-checkout";
+import { ensureSchema } from "@/lib/ensure-schema";
 
 export const runtime = 'nodejs';
 
@@ -46,6 +47,7 @@ interface StripeEvent {
 
 async function markTestEvent(eventId: string): Promise<void> {
   try {
+    await ensureSchema(getPool());
     await getPool().query(
       "UPDATE regulator.payment_events SET is_test = true WHERE stripe_event_id = $1",
       [eventId],

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ensureSchema } from "@/lib/ensure-schema";
 
 export const revalidate = 300; // cache 5 minutes
 
@@ -29,8 +30,8 @@ export async function GET() {
     const client = await pool.connect();
     try {
       // Public metrics exclude test tenants (Stripe sandbox traffic shares
-      // this database). Falls back to unfiltered counts until migration 007
-      // adds tenants.is_test.
+      // this database). tenants.is_test is added automatically by
+      // ensureSchema; falls back to unfiltered counts if that fails.
       const live = `(tenant_id IS NULL OR tenant_id::text NOT IN (SELECT id::text FROM regulator.tenants WHERE is_test))`;
       const count = (table: string, filtered: boolean) =>
         `(SELECT COUNT(*)::int FROM regulator.${table}${filtered ? ` WHERE ${live}` : ""})`;
@@ -41,6 +42,7 @@ export async function GET() {
           ${count("audit_log", filtered)} AS audit_events,
           ${count("policies", filtered)} AS policies
       `;
+      await ensureSchema(client);
       let rows: StatsRow[];
       try {
         ({ rows } = await client.query<StatsRow>(statsSql(true)));

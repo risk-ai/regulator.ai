@@ -6,7 +6,8 @@
 --
 -- Safe to re-run. Adds nullable-free boolean columns with a default, so
 -- existing rows become is_test = false and no existing query changes.
--- Apply only after a confirmed backup of the production database.
+-- Applied automatically on first use by apps/console-proxy/lib/ensure-schema.js
+-- and the marketing app (lib/ensure-schema.ts). Backup: Neon point-in-time restore.
 
 ALTER TABLE IF EXISTS regulator.tenants
   ADD COLUMN IF NOT EXISTS is_test BOOLEAN NOT NULL DEFAULT false;

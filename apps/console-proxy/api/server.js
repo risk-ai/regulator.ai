@@ -5,6 +5,7 @@ const { Pool } = require('pg');
 const crypto = require('crypto');
 const { verifyStripeSignature } = require('../lib/stripe-signature');
 const { isForeignSiteEvent } = require('../lib/stripe-event-site');
+const { ensureSchema } = require('../lib/ensure-schema');
 const { captureException } = require('../lib/sentry');
 const { deliverWebhook } = require('../lib/webhook-delivery');
 const { validateHost, getBaseUrl } = require('../lib/trusted-host');
@@ -2965,8 +2966,9 @@ module.exports = async function handler(req, res) {
 
       // One database for live and test: sandbox (livemode=false) customers are
       // flagged so their tenant stays out of public pages and metrics.
-      // Tolerant of the is_test column not existing yet (migration 007).
+      // The column is added automatically (additive, idempotent) on first use.
       if (event.livemode === false && data?.customer) {
+        await ensureSchema(query);
         await query('UPDATE regulator.tenants SET is_test = true WHERE stripe_customer_id = $1', [data.customer])
           .catch(err => console.warn('[Webhook] is_test flag skipped:', err.message));
       }

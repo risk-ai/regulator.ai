@@ -3,6 +3,9 @@ require('../lib/sentry').initSentry();
 
 const { Pool } = require('pg');
 const crypto = require('crypto');
+const { verifyStripeSignature } = require('../lib/stripe-signature');
+const { isForeignSiteEvent } = require('../lib/stripe-event-site');
+const { ensureSchema } = require('../lib/ensure-schema');
 const { captureException } = require('../lib/sentry');
 const { deliverWebhook } = require('../lib/webhook-delivery');
 const { validateHost, getBaseUrl } = require('../lib/trusted-host');
@@ -2835,26 +2838,26 @@ module.exports = async function handler(req, res) {
         req.on('end', () => resolve(data));
       });
 
-      // Verify Stripe signature if webhook secret is configured
+      // Verify the Stripe signature. Fail closed: no secret, no header or a bad
+      // signature is rejected. Previously a request without a stripe-signature
+      // header skipped verification entirely, so anyone could forge a
+      // checkout.session.completed and upgrade a tenant or a user's role.
       const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
-      if (STRIPE_WEBHOOK_SECRET) {
-        const sig = req.headers['stripe-signature'];
-        if (sig) {
-          const parts = sig.split(',').reduce((acc, part) => {
-            const [k, v] = part.split('=');
-            acc[k] = v;
-            return acc;
-          }, {});
-          const payload = parts.t + '.' + rawBody;
-          const expected = crypto.createHmac('sha256', STRIPE_WEBHOOK_SECRET).update(payload).digest('hex');
-          if (expected !== parts.v1) {
-            return res.status(400).json({ success: false, error: 'Invalid signature' });
-          }
-        }
+      if (!STRIPE_WEBHOOK_SECRET) {
+        console.error('[Webhook] STRIPE_WEBHOOK_SECRET not configured');
+        return res.status(500).json({ success: false, error: 'Webhook not configured' });
+      }
+      if (!verifyStripeSignature(rawBody, req.headers['stripe-signature'], STRIPE_WEBHOOK_SECRET)) {
+        return res.status(400).json({ success: false, error: 'Invalid signature' });
       }
 
       let event;
       try { event = JSON.parse(rawBody); } catch { return res.status(400).json({ success: false, error: 'Invalid JSON' }); }
+
+      // Shared sandbox: ignore events that belong to another site.
+      if (isForeignSiteEvent(event)) {
+        return res.status(200).json({ received: true, ignored: 'other_site' });
+      }
 
       const type = event.type;
       const data = event.data?.object;
@@ -2959,6 +2962,15 @@ module.exports = async function handler(req, res) {
               [crypto.randomUUID(), 'payment_failed', email, JSON.stringify({ invoice_id: data.id, amount_due: data.amount_due }), resolvedTenantId]);
           } catch (err) { console.error('[Webhook] payment_failed error:', err.message); }
         }
+      }
+
+      // One database for live and test: sandbox (livemode=false) customers are
+      // flagged so their tenant stays out of public pages and metrics.
+      // The column is added automatically (additive, idempotent) on first use.
+      if (event.livemode === false && data?.customer) {
+        await ensureSchema(query);
+        await query('UPDATE regulator.tenants SET is_test = true WHERE stripe_customer_id = $1', [data.customer])
+          .catch(err => console.warn('[Webhook] is_test flag skipped:', err.message));
       }
 
       return res.status(200).json({ received: true });

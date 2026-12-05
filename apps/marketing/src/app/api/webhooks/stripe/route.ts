@@ -41,6 +41,18 @@ interface StripeEvent {
     object: any;
   };
   created: number;
+  livemode?: boolean;
+}
+
+async function markTestEvent(eventId: string): Promise<void> {
+  try {
+    await getPool().query(
+      "UPDATE regulator.payment_events SET is_test = true WHERE stripe_event_id = $1",
+      [eventId],
+    );
+  } catch (err) {
+    console.warn("[STRIPE_WEBHOOK] is_test flag skipped:", err instanceof Error ? err.message : err);
+  }
 }
 
 interface CheckoutSession {
@@ -380,6 +392,12 @@ export async function POST(request: Request) {
       default:
         console.log(`[STRIPE_WEBHOOK] Unhandled event type: ${event.type}`);
         break;
+    }
+
+    // One database for live and test: flag sandbox events so they stay out
+    // of public metrics. Tolerant of migration 007 not being applied yet.
+    if (event.livemode === false) {
+      await markTestEvent(event.id);
     }
 
     return NextResponse.json({ received: true }, { status: 200 });

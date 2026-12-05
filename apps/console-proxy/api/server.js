@@ -4,6 +4,7 @@ require('../lib/sentry').initSentry();
 const { Pool } = require('pg');
 const crypto = require('crypto');
 const { verifyStripeSignature } = require('../lib/stripe-signature');
+const { isForeignSiteEvent } = require('../lib/stripe-event-site');
 const { captureException } = require('../lib/sentry');
 const { deliverWebhook } = require('../lib/webhook-delivery');
 const { validateHost, getBaseUrl } = require('../lib/trusted-host');
@@ -2851,6 +2852,11 @@ module.exports = async function handler(req, res) {
 
       let event;
       try { event = JSON.parse(rawBody); } catch { return res.status(400).json({ success: false, error: 'Invalid JSON' }); }
+
+      // Shared sandbox: ignore events that belong to another site.
+      if (isForeignSiteEvent(event)) {
+        return res.status(200).json({ received: true, ignored: 'other_site' });
+      }
 
       const type = event.type;
       const data = event.data?.object;

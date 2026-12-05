@@ -2963,6 +2963,14 @@ module.exports = async function handler(req, res) {
         }
       }
 
+      // One database for live and test: sandbox (livemode=false) customers are
+      // flagged so their tenant stays out of public pages and metrics.
+      // Tolerant of the is_test column not existing yet (migration 007).
+      if (event.livemode === false && data?.customer) {
+        await query('UPDATE regulator.tenants SET is_test = true WHERE stripe_customer_id = $1', [data.customer])
+          .catch(err => console.warn('[Webhook] is_test flag skipped:', err.message));
+      }
+
       return res.status(200).json({ received: true });
     }
 
